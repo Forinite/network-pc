@@ -601,6 +601,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(250); tick++ } }
     var here by remember { mutableStateOf(true) }
+    var low by remember { mutableStateOf(false) }
 
     val g = Core.groups[gid] ?: return
     val others = Core.presentOthers(gid)
@@ -617,13 +618,17 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
                         if (!Core.joined.contains(gid)) Text("Join this room first.", Modifier.padding(top = 4.dp), color = cs.error)
                     }
                 }
-                Button({ pickFile()?.let { f -> Core.audioStart(gid, f, here) { Core.say(it) } } }, Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp), enabled = Core.joined.contains(gid)) {
+                Button({ pickFile()?.let { f -> Core.audioStart(gid, f, here, low) { Core.say(it) } } }, Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp), enabled = Core.joined.contains(gid)) {
                     Icon(Icons.Filled.MusicNote, null); Spacer(Modifier.width(8.dp)); Text("Choose audio & play for everyone")
                 }
+
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Switch(here, { here = it }); Spacer(Modifier.width(10.dp)); Text("Also play on this device")
                 }
-                Text("The file is sent to everyone here first. When every device has confirmed, playback starts together, at least 15 seconds later.",
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(low, { low = it }); Spacer(Modifier.width(10.dp)); Text("Smaller & faster (mono) for slow connections")
+                }
+                Text("The first part (10% or 1 MB) is sent to everyone first. When every device has it, a start time at least 15 seconds away is set, and the rest streams in while it plays.",
                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
             if (cur != null) item { AudioCard(cur, tick) }
@@ -638,18 +643,22 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     Panel(Modifier.fillMaxWidth().padding(top = 14.dp)) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.GraphicEq, null, tint = cs.primary); Spacer(Modifier.width(10.dp))
+                Icon(if (au.optBoolean("video")) Icons.Filled.Movie else Icons.Filled.GraphicEq, null, tint = cs.primary); Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(au.getString("name"), fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(if (mine) "You started this" else "From ${au.optString("byName")}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    Text((if (mine) "You started this" else "From ${au.optString("byName")}") + if (au.optBoolean("video")) " · video, audio only here" else "",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
+
             Spacer(Modifier.height(12.dp))
             val heading = when {
                 state == "error" -> au.optString("err", "Can't play this file")
                 state == "stopped" -> "Stopped"
                 state == "done" -> "Finished"
-                state == "sending" -> "Sending to everyone…"
+                state == "preparing" -> "Preparing the audio…"
+                state == "sending" -> "Sending the first part…"
+                state == "receiving" -> "Receiving the first part… ${au.optInt("pct")}%"
                 state == "ready" -> "Ready. Waiting for the start"
                 state == "scheduled" && left > 0 -> "Starts in ${(left + 999) / 1000} s"
                 state == "scheduled" && mine && !au.optBoolean("here", true) -> "Playing on the other devices"
@@ -659,7 +668,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
             if (mine && state == "sending") {
                 val targets = Core.auTargets[fid].orEmpty(); val acks = Core.auAcks[fid].orEmpty()
                 val ready = targets.keys.count { it in acks }
-                Text("$ready of ${targets.size} devices have the file", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                Text("$ready of ${targets.size} devices have the first part", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
                 LinearProgressIndicator(progress = { if (targets.isEmpty()) 0f else ready / targets.size.toFloat() }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 targets.forEach { (id, n) ->
                     Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -673,6 +682,10 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
                     Spacer(Modifier.width(8.dp)); TextButton({ Core.audioStopAll(fid) }) { Text("Cancel") }
                 }
             }
+            if (mine && (state == "scheduled" || state == "playing") && au.optInt("sentPct", 100) < 100)
+                Text("Streaming the rest to the others: ${au.optInt("sentPct")}%", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            if (!mine && (state == "ready" || state == "scheduled" || state == "playing") && au.optInt("pct") < 100)
+                Text("Buffered: ${au.optInt("pct")}%", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             if (state == "scheduled" || state == "playing")
                 OutlinedButton({ Core.audioStopAll(fid) }, Modifier.padding(top = 12.dp)) { Icon(Icons.Filled.Stop, null); Spacer(Modifier.width(8.dp)); Text("Stop for everyone") }
             if (!mine && (state == "ready" || state == "scheduled"))
