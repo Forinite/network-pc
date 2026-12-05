@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** What the transport needs from the app (implemented by Net on Android and Core on the PC). */
 interface LanHost {
@@ -35,10 +36,21 @@ object Lan {
     private val rxBytes = ConcurrentHashMap<Long, Long>()
     private val dialing = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var started = false
+    // diagnostics shown in the apps' Connection panel
+    @Volatile var listening = false
+    @Volatile var udpOk = false
+    @Volatile var beacons = 0
+    @Volatile var lastBeacon = ""
+    @Volatile var scans = 0
+    @Volatile var lastError = ""
+    private val linkIp = ConcurrentHashMap<String, String>()
+    fun diag() = "TCP ${if (listening) "ready" else "NOT listening"} · UDP ${if (udpOk) "ready" else "NOT listening"} · " +
+        "beacons heard: $beacons${if (lastBeacon.isNotEmpty()) " (last from $lastBeacon)" else ""} · scans: $scans · links: ${links.size}" +
+        if (lastError.isNotEmpty()) " · $lastError" else ""
 
     fun start(h: LanHost) {
         if (started) return; started = true; host = h
-        bg { serve() }; bg { listen() }; bg { beacon() }
+        bg { serve() }; bg { listen() }; bg { beacon() }; bg { scanLoop() }
     }
     private fun bg(f: () -> Unit) = Thread { try { f() } catch (_: Exception) {} }.apply { isDaemon = true }.start()
 
@@ -62,7 +74,8 @@ object Lan {
     private fun frame(d: DataOutputStream, type: Int, b: ByteArray) = synchronized(d) { d.writeByte(type); d.writeInt(b.size); d.write(b); d.flush() }
 
     private fun serve() {
-        val ss = ServerSocket(); ss.reuseAddress = true; ss.bind(InetSocketAddress(TCP))
+        val ss = ServerSocket()
+        try { ss.reuseAddress = true; ss.bind(InetSocketAddress(TCP)); listening = true } catch (e: Exception) { lastError = "port $TCP busy: ${e.message}"; return }
         while (true) { val s = ss.accept(); bg { session(s) } }
     }
 
@@ -83,7 +96,8 @@ object Lan {
     }
 
     private fun listen() {
-        val sock = DatagramSocket(null); sock.reuseAddress = true; sock.bind(InetSocketAddress(UDP))
+        val sock = DatagramSocket(null)
+        try { sock.reuseAddress = true; sock.bind(InetSocketAddress(UDP)); udpOk = true } catch (e: Exception) { lastError = "UDP $UDP busy: ${e.message}"; return }
         val buf = ByteArray(2048)
         while (true) {
             val p = DatagramPacket(buf, buf.size); sock.receive(p)
@@ -92,6 +106,7 @@ object Lan {
                 if (o.optString("app") != "networkapp") continue
                 val rid = o.getString("id"); if (rid == host.myId) continue
                 val ip = p.address.hostAddress ?: continue
+                beacons++; lastBeacon = ip
                 if (links.containsKey("lan:$rid") || !dialing.add(rid)) continue
                 val port = o.optInt("port", TCP)
                 bg {
@@ -104,10 +119,42 @@ object Lan {
         }
     }
 
+    /**
+     * Fallback when broadcasts are blocked (Windows firewall, some routers): try the TCP port on every address of the local /24.
+     * Only one side has to succeed, so it still works if the other side's firewall blocks incoming connections.
+     */
+    private fun scanLoop() {
+        Thread.sleep(4000)
+        while (true) {
+            try { scan() } catch (_: Exception) {}
+            scans++
+            Thread.sleep(if (links.isEmpty()) 10_000 else 60_000)
+        }
+    }
+    private fun scan() {
+        val mine = HashSet<String>(); val prefixes = LinkedHashSet<String>()
+        NetworkInterface.getNetworkInterfaces()?.toList()?.forEach { ni ->
+            val n = ni.name.lowercase()
+            if (ni.isUp && !ni.isLoopback && !n.startsWith("rmnet") && !n.startsWith("ccmni") && !n.startsWith("tun") && !n.startsWith("ppp") && !n.startsWith("dummy"))
+                ni.interfaceAddresses.forEach { ia ->
+                    val a = ia.address
+                    if (a is Inet4Address && a.isSiteLocalAddress) { mine.add(a.hostAddress!!); prefixes.add(a.hostAddress!!.substringBeforeLast('.') + ".") }
+                }
+        }
+        val taken = linkIp.values.toSet()
+        val pool = Executors.newFixedThreadPool(48) { r -> Thread(r).apply { isDaemon = true } }
+        for (pre in prefixes.take(4)) for (i in 1..254) {
+            val ip = pre + i
+            if (ip in mine || ip in taken) continue
+            pool.execute { try { val s = Socket(); s.connect(InetSocketAddress(ip, TCP), 400); bg { session(s) } } catch (_: Exception) {} }
+        }
+        pool.shutdown(); pool.awaitTermination(40, TimeUnit.SECONDS)
+    }
+
     private fun session(s: Socket) {
         var link: String? = null
         try {
-            s.tcpNoDelay = true
+            s.tcpNoDelay = true; s.keepAlive = true; s.soTimeout = 10_000   // must say hello within 10 s
             val din = DataInputStream(BufferedInputStream(s.getInputStream(), 65536))
             val dout = DataOutputStream(BufferedOutputStream(s.getOutputStream(), 65536))
             frame(dout, 0, JSONObject().put("k", "hi").put("id", host.myId).put("name", host.myName).toString().toByteArray())
@@ -122,7 +169,7 @@ object Lan {
                         if (o.optString("k") != "hi") break
                         val id = o.getString("id"); val nm = o.optString("name"); val l = "lan:$id"
                         if (id == host.myId || links.putIfAbsent(l, dout) != null) break
-                        link = l; host.runMain { host.lanUp(l, "$id|$nm") }
+                        link = l; s.soTimeout = 0; linkIp[l] = s.inetAddress?.hostAddress ?: ""; host.runMain { host.lanUp(l, "$id|$nm") }
                     } else {
                         if (o.optString("k") == "fe") closeRx(o.getLong("pid"))
                         host.runMain { host.lanJson(cur, o) }
@@ -131,7 +178,7 @@ object Lan {
             }
         } catch (_: Exception) {
         } finally {
-            link?.let { l -> links.remove(l); pools.remove(l)?.shutdown(); host.runMain { host.lanDown(l) } }
+            link?.let { l -> links.remove(l); linkIp.remove(l); pools.remove(l)?.shutdown(); host.runMain { host.lanDown(l) } }
             try { s.close() } catch (_: Exception) {}
         }
     }

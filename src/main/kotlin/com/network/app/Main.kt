@@ -42,6 +42,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.awt.Desktop
+import java.util.Base64
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.image.BufferedImage
@@ -104,6 +105,16 @@ fun myAddresses(): List<String> = try {
     NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
         .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().map { it.hostAddress }
 } catch (_: Exception) { emptyList() }
+fun isWindows() = System.getProperty("os.name").lowercase().startsWith("windows")
+/** Adds inbound Windows Firewall rules for Network (asks for administrator approval). */
+fun fixFirewall() {
+    val script = "netsh advfirewall firewall delete rule name='Network app TCP'; netsh advfirewall firewall delete rule name='Network app UDP'; " +
+        "netsh advfirewall firewall add rule name='Network app TCP' dir=in action=allow protocol=TCP localport=47631 profile=any; " +
+        "netsh advfirewall firewall add rule name='Network app UDP' dir=in action=allow protocol=UDP localport=47632 profile=any"
+    val b64 = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
+    try { ProcessBuilder("powershell", "-NoProfile", "-Command", "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-EncodedCommand','$b64'").start(); Core.say("Approve the Windows prompt, then wait a few seconds") }
+    catch (_: Exception) { Core.say("Couldn't start PowerShell") }
+}
 fun openPath(f: File) { try { Desktop.getDesktop().open(f) } catch (_: Exception) { Core.say("Couldn't open that") } }
 
 private val Online = Color(0xFF22C55E)
@@ -486,6 +497,9 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     var qrLink by remember { mutableStateOf<String?>(null) }; var del by remember { mutableStateOf(false) }; var ipDlg by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf("") }
     val addrs = remember { myAddresses() }
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(2000); tick++ } }
+    val diag = remember(tick) { Lan.diag() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         val _lv = Core.ver
         item {
@@ -503,6 +517,8 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
                     Text(Core.status, fontWeight = FontWeight.SemiBold)
                     Text("Phones and PCs on the same Wi-Fi, hotspot or cable connect automatically. If this PC doesn't show up on a phone, enter this address there: ${addrs.joinToString(", ").ifEmpty { "no network found" }}",
                         Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    Text(diag, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall, color = cs.secondary)
+                    if (isWindows()) OutlinedButton({ fixFirewall() }, Modifier.padding(top = 8.dp)) { Icon(Icons.Filled.Security, null); Spacer(Modifier.width(8.dp)); Text("Allow Network through Windows Firewall") }
                     OutlinedButton({ ipDlg = true }, Modifier.padding(top = 8.dp)) { Icon(Icons.Filled.Computer, null); Spacer(Modifier.width(8.dp)); Text("Connect to a device by address") }
                 }
             }

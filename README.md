@@ -1,9 +1,14 @@
 # Network (PC)
 
-Desktop version of the Network app (Windows, Linux, macOS). Built with Kotlin + Compose Desktop.
+Desktop version of the Network app (Windows, Linux, macOS). Kotlin + Compose Desktop.
 
-* Talks to the phone app and other PCs over the local network (same Wi-Fi, hotspot or cable). No internet needed.
+* Talks to the phone app (update the phone app to the matching version) and other PCs over the **local network**
+  (same Wi-Fi, a phone hotspot, or cable). No internet needed.
 * Received files are saved in `~/Networkapp/<Group>/<Subgroup>/`.
 * Push to GitHub: the **Build PC app** workflow produces portable apps and installers (artifacts of each run).
-* First launch on Windows asks to allow Network through the firewall: allow it on **Private networks**.
-"# network-pc" 
+
+## If devices don't find each other
+1. Phone and PC must be on the same network. Guest Wi-Fi and some routers isolate devices; a phone hotspot always works.
+2. Windows: Me tab → **Allow Network through Windows Firewall** (or allow the app on *Private* networks when Windows asks).
+3. Linux: allow ports `47631/tcp` and `47632/udp` (e.g. `sudo ufw allow 47631/tcp && sudo ufw allow 47632/udp`).
+4. Last resort: Me tab → **Connect to a device by address** and type the phone's Wi-Fi IP (or the PC's IP on the phone).
