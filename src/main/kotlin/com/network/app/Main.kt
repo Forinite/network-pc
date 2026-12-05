@@ -248,7 +248,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     var group by remember { mutableStateOf<String?>(null) }
     var dm by remember { mutableStateOf<String?>(null) }
     val v = Core.ver
-    val items = listOf("Groups" to Icons.Filled.Groups, "Posts" to Icons.AutoMirrored.Filled.Article, "Friends" to Icons.Filled.People, "Inbox" to Icons.Filled.Mail, "Me" to Icons.Filled.Person)
+    val items = listOf("Groups" to Icons.Filled.Groups, "Posts" to Icons.AutoMirrored.Filled.Article, "Friends" to Icons.Filled.People, "Inbox" to Icons.Filled.Mail, "Audio" to Icons.Filled.MusicNote, "Me" to Icons.Filled.Person)
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
             NavigationRail(containerColor = MaterialTheme.colorScheme.surface, header = { Image(painterResource("logo.png"), null, Modifier.padding(vertical = 14.dp).size(44.dp)) }) {
@@ -263,11 +263,12 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
                 Box(Modifier.widthIn(max = 880.dp).fillMaxHeight()) {
                     when {
                         dm != null -> DmScreen(dm!!) { dm = null }
-                        group != null -> GroupScreen(group!!, { group = null }) { group = it }
+                        group != null -> if (Core.groups[group!!]?.optString("type") == "audio") AudioRoom(group!!) { group = null } else GroupScreen(group!!, { group = null }) { group = it }
                         tab == 0 -> GroupsTab { group = it }
                         tab == 1 -> PostsTab { dm = it }
                         tab == 2 -> FriendsTab { dm = it }
                         tab == 3 -> InboxTab { dm = it }
+                        tab == 4 -> AudioTab { group = it }
                         else -> MeTab()
                     }
                 }
@@ -317,7 +318,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
         Column(Modifier.fillMaxSize()) {
             Header("Groups", Core.status) { NearbyChip(); Spacer(Modifier.width(8.dp)) }
             if (Core.groups.isEmpty()) Empty(Icons.Filled.Groups, "No groups yet", "Create the first one, or wait for people on your network. Groups appear here automatically.")
-            val tops = Core.groups.values.filter { it.getString("parent").isEmpty() }
+            val tops = Core.groups.values.filter { it.getString("parent").isEmpty() && it.optString("type") != "audio" }
             LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp)) {
                 val _lv = Core.ver
                 tops.forEach { g ->
@@ -573,5 +574,109 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
                 Text("Phones scan this from Me → Scan QR. Other PCs paste the link under 'Get file'. Keep this app running until they have it.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall)
                 Text(l, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             } })
+    }
+}
+
+// ---------------------------------------------------------------- audio rooms
+@Composable fun AudioTab(open: (String) -> Unit) {
+    val v = Core.ver; var dlg by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Header("Audio rooms", "Play one audio file on every device at the same moment")
+            val rooms = Core.groups.values.filter { it.optString("type") == "audio" }
+            if (rooms.isEmpty()) Empty(Icons.Filled.MusicNote, "No audio rooms yet", "Create a room, or wait for one to appear from people nearby.")
+            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp)) {
+                val _lv = Core.ver
+                items(rooms, key = { it.getString("id") }) { GroupRow(it, false, open) }
+            }
+        }
+        ExtendedFloatingActionButton(onClick = { dlg = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            icon = { Icon(Icons.Filled.Add, null) }, text = { Text("New room") })
+    }
+    if (dlg) Ask("Room name", { Core.createGroup(it, null, "audio") }, { dlg = false })
+}
+
+@Composable fun AudioRoom(gid: String, back: () -> Unit) {
+    val v = Core.ver; val cs = MaterialTheme.colorScheme
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(250); tick++ } }
+    var here by remember { mutableStateOf(true) }
+
+    val g = Core.groups[gid] ?: return
+    val others = Core.presentOthers(gid)
+    val cur = Core.aus.values.lastOrNull { it.optString("g") == gid }
+    Column(Modifier.fillMaxSize()) {
+        Header(g.getString("name"), "${others.size + 1} here now", back)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
+            val _lv = Core.ver
+            item {
+                Panel(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text("People here", fontWeight = FontWeight.Bold)
+                        Text((listOf("You") + others.values).joinToString(", "), Modifier.padding(top = 4.dp), color = cs.onSurfaceVariant)
+                        if (!Core.joined.contains(gid)) Text("Join this room first.", Modifier.padding(top = 4.dp), color = cs.error)
+                    }
+                }
+                Button({ pickFile()?.let { f -> Core.audioStart(gid, f, here) { Core.say(it) } } }, Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp), enabled = Core.joined.contains(gid)) {
+                    Icon(Icons.Filled.MusicNote, null); Spacer(Modifier.width(8.dp)); Text("Choose audio & play for everyone")
+                }
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(here, { here = it }); Spacer(Modifier.width(10.dp)); Text("Also play on this device")
+                }
+                Text("The file is sent to everyone here first. When every device has confirmed, playback starts together, at least 15 seconds later.",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            if (cur != null) item { AudioCard(cur, tick) }
+            item { Transfers() }
+        }
+    }
+}
+
+@Composable fun AudioCard(au: JSONObject, tick: Int) {
+    val cs = MaterialTheme.colorScheme; val fid = au.getString("fid"); val state = au.optString("state"); val mine = au.optBoolean("mine")
+    val left = Core.startLocal(au) - System.currentTimeMillis()
+    Panel(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.GraphicEq, null, tint = cs.primary); Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(au.getString("name"), fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(if (mine) "You started this" else "From ${au.optString("byName")}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            val heading = when {
+                state == "error" -> au.optString("err", "Can't play this file")
+                state == "stopped" -> "Stopped"
+                state == "done" -> "Finished"
+                state == "sending" -> "Sending to everyone…"
+                state == "ready" -> "Ready. Waiting for the start"
+                state == "scheduled" && left > 0 -> "Starts in ${(left + 999) / 1000} s"
+                state == "scheduled" && mine && !au.optBoolean("here", true) -> "Playing on the other devices"
+                else -> "Playing"
+            }
+            Text(heading, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = if (state == "error") cs.error else cs.primary)
+            if (mine && state == "sending") {
+                val targets = Core.auTargets[fid].orEmpty(); val acks = Core.auAcks[fid].orEmpty()
+                val ready = targets.keys.count { it in acks }
+                Text("$ready of ${targets.size} devices have the file", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(progress = { if (targets.isEmpty()) 0f else ready / targets.size.toFloat() }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                targets.forEach { (id, n) ->
+                    Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (id in acks) Icons.Filled.CheckCircle else Icons.Filled.HourglassEmpty, null, Modifier.size(18.dp), tint = if (id in acks) Color(0xFF22C55E) else cs.onSurfaceVariant)
+                        Spacer(Modifier.width(8.dp)); Text(n); Spacer(Modifier.weight(1f))
+                        Text(if (id in acks) "has it" else "receiving…", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    }
+                }
+                Row(Modifier.padding(top = 10.dp)) {
+                    Button({ Core.audioGoNow(fid) }, enabled = acks.isNotEmpty()) { Text("Start with ready devices") }
+                    Spacer(Modifier.width(8.dp)); TextButton({ Core.audioStopAll(fid) }) { Text("Cancel") }
+                }
+            }
+            if (state == "scheduled" || state == "playing")
+                OutlinedButton({ Core.audioStopAll(fid) }, Modifier.padding(top = 12.dp)) { Icon(Icons.Filled.Stop, null); Spacer(Modifier.width(8.dp)); Text("Stop for everyone") }
+            if (!mine && (state == "ready" || state == "scheduled"))
+                Text(Core.syncInfo(au.optString("by")), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        }
     }
 }

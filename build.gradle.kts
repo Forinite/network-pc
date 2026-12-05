@@ -14,6 +14,8 @@ dependencies {
     implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
     implementation("org.json:json:20240303")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.googlecode.soundlibs:mp3spi:1.9.5.4")      // MP3 decoding for audio rooms
+    implementation("com.googlecode.soundlibs:vorbisspi:1.0.3.3")    // OGG decoding
 }
 
 compose.desktop {

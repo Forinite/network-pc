@@ -7,6 +7,10 @@ Desktop version of the Network app (Windows, Linux, macOS). Kotlin + Compose Des
 * Received files are saved in `~/Networkapp/<Group>/<Subgroup>/`.
 * Push to GitHub: the **Build PC app** workflow produces portable apps and installers (artifacts of each run).
 
+## Audio rooms
+Audio tab → create or join a room → *Choose audio & play for everyone*. The file goes to every device in the room first; when all have confirmed,
+playback starts together at least 16 seconds later. This PC plays MP3, WAV and OGG (phones play most formats, so prefer MP3 when a PC is in the room).
+
 ## If devices don't find each other
 1. Phone and PC must be on the same network. Guest Wi-Fi and some routers isolate devices; a phone hotspot always works.
 2. Windows: Me tab → **Allow Network through Windows Firewall** (or allow the app on *Private* networks when Windows asks).
