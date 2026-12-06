@@ -18,3 +18,8 @@ This PC can start MP3, WAV and OGG files (and plays whatever a phone starts). St
 2. Windows: Me tab → **Allow Network through Windows Firewall** (or allow the app on *Private* networks when Windows asks).
 3. Linux: allow ports `47631/tcp` and `47632/udp` (e.g. `sudo ufw allow 47631/tcp && sudo ufw allow 47632/udp`).
 4. Last resort: Me tab → **Connect to a device by address** and type the phone's Wi-Fi IP (or the PC's IP on the phone).
+
+## Groups
+Group screen → **Settings**: accept incoming files automatically (off by default, otherwise each file shows Accept / Decline in the Files tab),
+share the group's chat history (members accept it from the group chat), and leave the group.
+Me tab → **Connection log** shows what the connection layer is doing.

@@ -33,6 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -187,7 +190,9 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     LazyColumn(modifier.fillMaxWidth(), state = st, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val _lv = Core.ver
         items(list, key = { it.getString("id") }) { m ->
-            rv(); val mine = m.getString("from") == Core.myId
+            rv()
+            if (m.optString("type") == "hist") { HistCard(m); return@items }
+            val mine = m.getString("from") == Core.myId
             Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
                 Surface(shape = RoundedCornerShape(18.dp, 18.dp, if (mine) 4.dp else 18.dp, if (mine) 18.dp else 4.dp), color = if (mine) cs.primary else cs.surface,
                     shadowElevation = if (mine) 0.dp else 1.dp, modifier = Modifier.widthIn(max = 480.dp)) {
@@ -335,20 +340,23 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     val v = Core.ver; var t by remember { mutableIntStateOf(0) }; var dlg by remember { mutableStateOf(false) }
     val g = Core.groups[gid] ?: return
     val isSub = g.getString("parent").isNotEmpty(); val mem = Core.members(gid)
+    val pend = Core.pendingOffers.values.count { it.optString("g") == gid }
     Column(Modifier.fillMaxSize()) {
         Header(g.getString("name"), "${mem.size} members · ${mem.keys.count { it != Core.myId && Core.near(it) }} connected", back)
-        TabRow(t, containerColor = Color.Transparent) { listOf("Chat", "Files", "Members").forEachIndexed { i, s -> Tab(t == i, { t = i }, text = { Text(s) }) } }
+        TabRow(t, containerColor = Color.Transparent) { listOf("Chat", "Files", "Members", "Settings").forEachIndexed { i, s -> Tab(t == i, { t = i }, text = { Text(if (i == 1 && pend > 0) "$s ($pend)" else s) }) } }
         when (t) {
             0 -> { ChatList(Core.groupThread(gid), Modifier.weight(1f), true); InputBar("Message the group") { Core.sendGroupMsg(gid, it) } }
             1 -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
                 val _lv = Core.ver
                 item { FilledTonalButton({ pickFile()?.let { f -> Core.shareToGroup(gid, f) { Core.say(it) } } }, Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.AttachFile, null); Spacer(Modifier.width(8.dp)); Text("Share a file with this group") } }
+                items(Core.pendingOffers.values.filter { it.optString("g") == gid }.toList()) { OfferRow(it) }
                 item { Transfers() }
                 val files = Core.gfiles.filter { it.getString("g") == gid }
                 if (files.isEmpty()) item { Empty(Icons.Filled.FolderOpen, "No files yet", "Files shared in this group show up here. Members who are away get them when they connect.") }
                 items(files) { FileRow(it) }
             }
+            3 -> GroupSettings(gid, back)
             else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
                 val _lv = Core.ver
                 items(mem.entries.toList()) { (id, n) ->
@@ -495,7 +503,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
 // ---------------------------------------------------------------- me
 @Composable fun MeTab() {
     val v = Core.ver; val cs = MaterialTheme.colorScheme; val clip = LocalClipboardManager.current
-    var qrLink by remember { mutableStateOf<String?>(null) }; var del by remember { mutableStateOf(false) }; var ipDlg by remember { mutableStateOf(false) }
+    var qrLink by remember { mutableStateOf<String?>(null) }; var del by remember { mutableStateOf(false) }; var ipDlg by remember { mutableStateOf(false) }; var logDlg by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf("") }
     val addrs = remember { myAddresses() }
     var tick by remember { mutableIntStateOf(0) }
@@ -521,6 +529,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
                     Text(diag, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall, color = cs.secondary)
                     if (isWindows()) OutlinedButton({ fixFirewall() }, Modifier.padding(top = 8.dp)) { Icon(Icons.Filled.Security, null); Spacer(Modifier.width(8.dp)); Text("Allow Network through Windows Firewall") }
                     OutlinedButton({ ipDlg = true }, Modifier.padding(top = 8.dp)) { Icon(Icons.Filled.Computer, null); Spacer(Modifier.width(8.dp)); Text("Connect to a device by address") }
+                    OutlinedButton({ logDlg = true }, Modifier.padding(top = 6.dp)) { Icon(Icons.Filled.BugReport, null); Spacer(Modifier.width(8.dp)); Text("Connection log") }
                 }
             }
             Section("Share files")
@@ -562,6 +571,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
         if (Core.received.isNotEmpty()) item { Section("Received files · saved in ${Core.pubRoot.absolutePath}") }
         items(Core.received.toList()) { FileRow(it) }
     }
+    if (logDlg) LogDialog { logDlg = false }
     if (ipDlg) Ask("Address of the phone or PC, e.g. 192.168.1.20", { Core.connectIp(it); Core.say("Connecting…") }, { ipDlg = false })
     if (del) AlertDialog(onDismissRequest = { del = false }, title = { Text("Clear history?") }, text = { Text("This removes your activity history from this PC. Save it first if you want a copy.") },
         confirmButton = { TextButton({ Core.clearHistory(); del = false }) { Text("Clear") } }, dismissButton = { TextButton({ del = false }) { Text("Cancel") } })
@@ -602,6 +612,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     LaunchedEffect(Unit) { while (true) { delay(250); tick++ } }
     var here by remember { mutableStateOf(true) }
     var low by remember { mutableStateOf(false) }
+    var leaveDlg by remember { mutableStateOf(false) }
 
     val g = Core.groups[gid] ?: return
     val others = Core.presentOthers(gid)
@@ -633,6 +644,13 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
             }
             if (cur != null) item { AudioCard(cur, tick) }
             item { Transfers() }
+            item {
+                OutlinedButton({ leaveDlg = true }, Modifier.fillMaxWidth().padding(top = 20.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.error)) {
+                    Icon(Icons.AutoMirrored.Filled.ExitToApp, null); Spacer(Modifier.width(8.dp)); Text("Leave this room")
+                }
+                if (leaveDlg) AlertDialog(onDismissRequest = { leaveDlg = false }, title = { Text("Leave this room?") }, text = { Text("You can join again later.") },
+                    confirmButton = { TextButton({ Core.leaveGroup(gid); leaveDlg = false; back() }) { Text("Leave") } }, dismissButton = { TextButton({ leaveDlg = false }) { Text("Cancel") } })
+            }
         }
     }
 }
@@ -692,4 +710,78 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
                 Text(Core.syncInfo(au.optString("by")), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
         }
     }
+}
+
+// ---------------------------------------------------------------- group settings, offers, history, log
+@Composable fun HistCard(m: JSONObject) {
+    rv(); val cs = MaterialTheme.colorScheme; val hid = m.getString("hid"); val mine = m.getString("from") == Core.myId; val st = Core.histState[hid]
+    Panel(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.History, null, tint = cs.primary); Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (mine) "You shared the group's history" else "${m.optString("fromName")} shared the group's history", fontWeight = FontWeight.SemiBold)
+                Text("${m.optInt("count")} messages · ${ago(m.getLong("t"))}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            if (!mine) when (st) {
+                "done" -> Text("Received", color = cs.secondary, style = MaterialTheme.typography.labelMedium)
+                "receiving" -> Text("Receiving…", style = MaterialTheme.typography.labelMedium)
+                else -> Button({ Core.acceptGroupHistory(hid) }) { Text("Accept") }
+            }
+        }
+    }
+}
+
+@Composable fun OfferRow(o: JSONObject) {
+    rv(); val cs = MaterialTheme.colorScheme
+    Panel(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("${o.optString("byName")} wants to share a file", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+            Text(o.optString("name"), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(sizeText(o.optLong("size")), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            Row(Modifier.padding(top = 6.dp)) {
+                Button({ Core.acceptOffer(o.getString("fid")) }) { Text("Accept") }; Spacer(Modifier.width(8.dp))
+                OutlinedButton({ Core.declineOffer(o.getString("fid")) }) { Text("Decline") }
+            }
+        }
+    }
+}
+
+@Composable fun GroupSettings(gid: String, back: () -> Unit) {
+    rv(); 
+    var leave by remember { mutableStateOf(false) }; val cs = MaterialTheme.colorScheme
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+        val _lv = Core.ver
+        item {
+            rv()
+            Panel(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Accept incoming files automatically", fontWeight = FontWeight.SemiBold)
+                        Text("Off: you choose Accept or Decline for every file shared in this group.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                    Switch(Core.autoAccept.contains(gid), { Core.setAutoAccept(gid, it) })
+                }
+            }
+            Button({ val msg = Core.shareGroupHistory(gid); Core.say(msg) }, Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Icon(Icons.Filled.History, null); Spacer(Modifier.width(8.dp)); Text("Share this group's history")
+            }
+            Text("Members who accept receive the chat history you have for this group, added to their own.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            OutlinedButton({ leave = true }, Modifier.fillMaxWidth().padding(top = 24.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.error)) {
+                Icon(Icons.AutoMirrored.Filled.ExitToApp, null); Spacer(Modifier.width(8.dp)); Text("Leave group")
+            }
+        }
+    }
+    if (leave) AlertDialog(onDismissRequest = { leave = false }, title = { Text("Leave this group?") },
+        text = { Text("You'll stop receiving its messages and files, and your subgroups here too. You can join again later.") },
+        confirmButton = { TextButton({ Core.leaveGroup(gid); leave = false; back() }) { Text("Leave") } }, dismissButton = { TextButton({ leave = false }) { Text("Cancel") } })
+}
+
+@Composable fun LogDialog(onDismiss: () -> Unit) {
+    val clip = LocalClipboardManager.current
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
+    val txt = remember(tick) { "" + Lan.diag() + "\n\n" + NLog.text() }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Connection log") },
+        confirmButton = { TextButton(onDismiss) { Text("Close") } }, dismissButton = { TextButton({ clip.setText(AnnotatedString(txt)) }) { Text("Copy") } },
+        text = { Box(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) { Text(txt, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace) } })
 }
