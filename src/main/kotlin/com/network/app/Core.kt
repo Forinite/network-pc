@@ -66,7 +66,7 @@ object Core : LanHost {
             autoAccept.addAll(strs("auto")); declined.addAll(strs("declined")); histShared.addAll(strs("hshared"))
             o.optJSONObject("hstate")?.let { hs -> hs.keys().forEach { histState[it] = hs.getString(it) } }
         } catch (_: Exception) {}
-        if (myName.isNotBlank()) { Lan.start(this); Bt.start(); startAudioLoops() }
+        if (myName.isNotBlank()) { Lan.start(this); startAudioLoops() }
     }
     private fun save() { try {
         File(dir, "net.json").writeText(JSONObject().put("id", myId).put("name", myName)
@@ -78,7 +78,7 @@ object Core : LanHost {
             .put("friends", JSONArray(friends.map { JSONObject().put("id", it.key).put("name", it.value) })).toString())
     } catch (_: Exception) {} }
     private fun touch() { ver++; save() }
-    fun setName(n: String) { myName = n; touch(); Lan.start(this); Bt.start(); startAudioLoops() }
+    fun setName(n: String) { myName = n; touch(); Lan.start(this); startAudioLoops() }
     override fun lanBin(link: String, data: ByteArray) { handleBin(link, data) }
     fun connectIp(ip: String) { Lan.connectTo(ip.trim()) }
 
