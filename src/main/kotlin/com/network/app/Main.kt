@@ -508,7 +508,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     val addrs = remember { myAddresses() }
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(2000); tick++ } }
-    val diag = remember(tick) { Lan.diag() }
+    val diag = remember(tick) { Lan.diag() + "\n" + Bt.diag() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         val _lv = Core.ver
         item {
@@ -780,7 +780,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     val clip = LocalClipboardManager.current
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
-    val txt = remember(tick) { "" + Lan.diag() + "\n\n" + NLog.text() }
+    val txt = remember(tick) { "" + Lan.diag() + "\n" + Bt.diag() + "\n\n" + NLog.text() }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Connection log") },
         confirmButton = { TextButton(onDismiss) { Text("Close") } }, dismissButton = { TextButton({ clip.setText(AnnotatedString(txt)) }) { Text("Copy") } },
         text = { Box(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) { Text(txt, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace) } })
