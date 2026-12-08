@@ -67,7 +67,7 @@ object Core : LanHost, MeshHost {
             o.optJSONObject("hstate")?.let { hs -> hs.keys().forEach { histState[it] = hs.getString(it) } }
             Mesh.ringIncoming = o.optBoolean("ring", true)
         } catch (_: Exception) {}
-        if (myName.isNotBlank()) { Lan.start(this); Mesh.start(this); startAudioLoops() }
+        if (myName.isNotBlank()) { Lan.start(this); Bt.start(); Mesh.start(this); startAudioLoops() }
     }
     private fun save() { try {
         File(dir, "net.json").writeText(JSONObject().put("id", myId).put("name", myName)
@@ -80,7 +80,7 @@ object Core : LanHost, MeshHost {
             .put("friends", JSONArray(friends.map { JSONObject().put("id", it.key).put("name", it.value) })).toString())
     } catch (_: Exception) {} }
     private fun touch() { ver++; save() }
-    fun setName(n: String) { myName = n; touch(); Lan.start(this); Mesh.start(this); startAudioLoops() }
+    fun setName(n: String) { myName = n; touch(); Lan.start(this); Bt.start(); Mesh.start(this); startAudioLoops() }
     override fun lanBin(link: String, data: ByteArray) { handleBin(link, data) }
     fun connectIp(ip: String) { Lan.connectTo(ip.trim()) }
 
