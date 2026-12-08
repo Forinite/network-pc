@@ -15,7 +15,7 @@ fun JSONArray.objs() = (0 until length()).map { getJSONObject(it) }
 private fun w(k: String, d: JSONObject) = JSONObject().put("k", k).put("d", d)
 
 /** All app state and protocol logic for the PC app. Same protocol as the phone app, carried over the local network. */
-object Core : LanHost {
+object Core : LanHost, MeshHost {
     var ver by mutableIntStateOf(0)
     override var myId = ""
     override var myName = ""
@@ -65,8 +65,9 @@ object Core : LanHost {
             fun strs(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
             autoAccept.addAll(strs("auto")); declined.addAll(strs("declined")); histShared.addAll(strs("hshared"))
             o.optJSONObject("hstate")?.let { hs -> hs.keys().forEach { histState[it] = hs.getString(it) } }
+            Mesh.ringIncoming = o.optBoolean("ring", true)
         } catch (_: Exception) {}
-        if (myName.isNotBlank()) { Lan.start(this); Bt.start(); startAudioLoops() }
+        if (myName.isNotBlank()) { Lan.start(this); Mesh.start(this); startAudioLoops() }
     }
     private fun save() { try {
         File(dir, "net.json").writeText(JSONObject().put("id", myId).put("name", myName)
@@ -75,10 +76,11 @@ object Core : LanHost {
             .put("history", JSONArray(history.values.toList())).put("incoming", JSONArray(incoming))
             .put("received", JSONArray(received)).put("gfiles", JSONArray(gfiles)).put("qr", JSONArray(qrShares.values.toList()))
             .put("auto", JSONArray(autoAccept.toList())).put("declined", JSONArray(declined.toList())).put("hshared", JSONArray(histShared.toList())).put("hstate", JSONObject(histState as Map<*, *>))
+            .put("ring", Mesh.ringIncoming)
             .put("friends", JSONArray(friends.map { JSONObject().put("id", it.key).put("name", it.value) })).toString())
     } catch (_: Exception) {} }
     private fun touch() { ver++; save() }
-    fun setName(n: String) { myName = n; touch(); Lan.start(this); Bt.start(); startAudioLoops() }
+    fun setName(n: String) { myName = n; touch(); Lan.start(this); Mesh.start(this); startAudioLoops() }
     override fun lanBin(link: String, data: ByteArray) { handleBin(link, data) }
     fun connectIp(ip: String) { Lan.connectTo(ip.trim()) }
 
@@ -150,6 +152,7 @@ object Core : LanHost {
             "ap", "as", "an", "aa", "ago", "astop", "at1", "at2" -> handleAudio(from, o)
             "ghr", "ghm" -> handleGroupHistory(from, o)
             "fr" -> { val fid = o.getString("fid"); if (qrShares.containsKey(fid)) fileFor(fid)?.let { offer(from, fid, "f", "", nameOf(fid), it.length()) } }
+            "mp", "mu" -> Mesh.handle(from, o)
         }
     }
 
@@ -243,7 +246,13 @@ object Core : LanHost {
         val r = gfiles.firstOrNull { it.getString("fid") == fid }?.getString("name") ?: qrShares[fid]?.getString("name")
         return r ?: "file"
     }
-    fun qrText(fid: String) = "network://$myId/$fid"
+    /** Every file shared together (same "set") goes in ONE link / QR code: network://<owner>/<fid>,<fid>,... */
+    fun qrText(fid: String): String {
+        val set = qrShares[fid]?.optString("set").orEmpty()
+        val fids = if (set.isEmpty()) listOf(fid) else qrShares.values.filter { it.optString("set") == set }.map { it.getString("fid") }
+        return "network://$myId/" + fids.ifEmpty { listOf(fid) }.joinToString(",")
+    }
+    fun qrSets(): List<List<JSONObject>> = qrShares.values.groupBy { it.optString("set").ifEmpty { it.getString("fid") } }.values.toList()
     private fun copyIn(src: File, fid: String): File {
         val f = File(File(dir, "out").apply { mkdirs() }, "${fid}_${safe(src.name)}")
         src.copyTo(f, true); return f
@@ -296,25 +305,41 @@ object Core : LanHost {
             } catch (_: Exception) { runMain { onDone("Couldn't read that file") } }
         }.start()
     }
-    fun shareWithNetwork(src: File, onDone: (String) -> Unit) {
-        val fid = newFid()
+    /** All the given files get ONE link / QR code. Returns its text to the callback (empty if nothing could be read). */
+    fun shareWithNetwork(srcs: List<File>, onDone: (String) -> Unit) {
+        if (srcs.isEmpty()) { onDone(""); return }
+        val fids = srcs.map { newFid() }; val set = fids.first()
         Thread {
-            try {
-                val f = copyIn(src, fid)
-                runMain { qrShares[fid] = JSONObject().put("fid", fid).put("name", src.name).put("path", f.absolutePath); log("Shared \"${src.name}\" with the Network"); touch(); onDone(qrText(fid)) }
-            } catch (_: Exception) { runMain { onDone("") } }
+            val done = ArrayList<Triple<String, File, String>>()
+            srcs.forEachIndexed { i, src -> try { done.add(Triple(fids[i], copyIn(src, fids[i]), src.name)) } catch (_: Exception) {} }
+            runMain {
+                if (done.isEmpty()) { onDone(""); return@runMain }
+                done.forEach { (fid, f, name) -> qrShares[fid] = JSONObject().put("fid", fid).put("name", name).put("path", f.absolutePath).put("set", set) }
+                log(if (done.size == 1) "Shared \"${done[0].third}\" with the Network" else "Shared ${done.size} files with the Network")
+                touch(); onDone(qrText(done[0].first))
+            }
         }.start()
     }
     fun stopQr(fid: String) { qrShares.remove(fid)?.let { File(it.getString("path")).delete() }; touch() }
-    /** Receive a file from a network:// link (what a phone's QR code contains). */
+    fun stopQrSet(fid: String) {
+        val set = qrShares[fid]?.optString("set").orEmpty()
+        val all = if (set.isEmpty()) listOf(fid) else qrShares.values.filter { it.optString("set") == set }.map { it.getString("fid") }
+        all.forEach { f -> qrShares.remove(f)?.let { File(it.getString("path")).delete() } }; touch()
+    }
+    /** Receive the file(s) from a network:// link (what a phone's QR code contains). */
     fun collect(link: String): String {
         val m = Regex("network://([^/\\s]+)/(\\S+)").find(link.trim()) ?: return "That isn't a Network link"
-        val (owner, fid) = m.destructured
-        if (haveFid(fid)) return "You already have this file"
-        wanted.add(fid)
+        val (owner, list) = m.destructured
+        val fids = list.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val need = fids.filter { !haveFid(it) }
+        if (need.isEmpty()) return if (fids.size == 1) "You already have this file" else "You already have these files"
         val ep = peerEp(owner)
-        return if (ep != null) { send(ep, JSONObject().put("k", "fr").put("fid", fid)); "Requested. Keep both devices connected until it finishes" }
-        else { pendingReq.add(owner to fid); "Owner not connected yet. It will start automatically when they are" }
+        need.forEach { fid ->
+            wanted.add(fid)
+            if (ep != null) send(ep, JSONObject().put("k", "fr").put("fid", fid)) else if (pendingReq.none { it.first == owner && it.second == fid }) pendingReq.add(owner to fid)
+        }
+        val what = if (need.size == 1) "the file" else "${need.size} files"
+        return if (ep != null) "Requested $what. Keep both devices connected until it finishes" else "Owner not connected yet. It will start automatically when they are"
     }
     private fun uniqueIn(d: File, fname: String): File {
         d.mkdirs(); var dst = File(d, fname); var n = 1
@@ -561,6 +586,7 @@ object Core : LanHost {
 
     /** A packet of audio blocks arrived (from the starter, a relay, or in answer to a request). */
     fun handleBin(from: String, b: ByteArray) {
+        if (b.isNotEmpty() && b[0] == 0x56.toByte()) { Mesh.handleBin(from, b); return }     // call audio
         if (b.size < 11 || b[0] != 0x41.toByte()) return
         val bb = ByteBuffer.wrap(b); bb.get()
         val sid = bb.int; val first = bb.int; val count = bb.short.toInt() and 0xFFFF
@@ -733,6 +759,21 @@ object Core : LanHost {
             }
             if (fid !in auStop) { line.drain(); postMain { aus[fid]?.put("state", "done"); ver++ } }
         } finally { try { line.stop(); line.close() } catch (_: Exception) {} }
+    }
+
+    // ---------- mesh + calls (see Mesh.kt) ----------
+    override fun meshLinks(): Map<String, String> = peers
+    override fun meshSendJson(link: String, o: JSONObject) = send(link, o)
+    override fun meshSendBin(link: String, b: ByteArray) = sendBin(link, b)
+    override fun meshLater(ms: Long, r: () -> Unit) = postLater(ms, r)
+    override fun meshChanged() { ver++ }
+    override fun meshSave() { save() }
+    override fun canAutoAnswer() = true
+    override fun callAudio(): CallAudio = PcAudio
+    override fun callStateChanged(c: Mesh.Call?) {
+        if (c != null && c.state == "ended" && c.reason == "Missed call") { log("Missed call from ${c.peerName}"); notify("Missed call", c.peerName) }
+        if (c != null && c.state == "active" && System.currentTimeMillis() - c.startedAt < 1500) log("Call with ${c.peerName}")
+        PcRing.update(c)
     }
 
     // ---------- history ----------

@@ -7,8 +7,19 @@ Desktop version of the Network app (Windows, Linux, macOS). Kotlin + Compose Des
 * Received files are saved in `~/Networkapp/<Group>/<Subgroup>/`.
 * Push to GitHub: the **Build PC app** workflow produces portable apps and installers (artifacts of each run).
 
-## Audio rooms
-Audio tab → create or join a room → *Choose audio & play for everyone*.
+## Extras
+The **Extras** tab holds features that don't need their own tab: **Media group** (formerly Audio rooms), **Calls** and **Friends**.
+
+## Calls
+Extras → Calls lists everyone you can reach right now, directly or through other people's phones/PCs, with a call button
+(also on Friends and in private chats). **Make calls ring** on: incoming calls ring and wait for Answer. Off: they connect at once.
+Voice is 16 kHz ADPCM (~8 KB/s each way), routed hop by hop through the mesh, so it works over Wi-Fi and Bluetooth links alike.
+
+## Sharing several files
+Me → *Share files with Network* lets you pick several files (Ctrl/Shift-click). They all go in **one** QR code / link; one scan gets them all.
+
+## Media group (audio rooms)
+Extras → Media group → create or join one → *Choose audio & play for everyone*.
 The audio is converted to small ADPCM blocks and streamed in packets. The first part (10% or 1 MB, whichever is less) goes to everyone first;
 when every device has confirmed it, a start time at least 16 s away is set and the rest keeps streaming in while it plays.
 This PC can start MP3, WAV and OGG files (and plays whatever a phone starts). Starting a *video* is phone-only.
