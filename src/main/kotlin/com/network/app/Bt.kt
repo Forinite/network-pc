@@ -24,7 +24,17 @@ object Bt {
     private val nextTry = ConcurrentHashMap<String, Long>()
     private val fails = ConcurrentHashMap<String, Int>()
 
-    fun diag() = "Bluetooth link ${if (listening) "ready" else "off"} · scans found: $found · tries: $tries" + if (lastError.isNotEmpty()) " · $lastError" else ""
+    @Volatile var paired = 0
+    @Volatile var lastDial = ""
+    @Volatile var adapter = ""
+    private val wake = Object()
+    /** Forget the "try again later" delays and look again soon. */
+    fun kick() { nextTry.clear(); fails.clear(); synchronized(wake) { wake.notifyAll() } }
+
+    fun diag() = "Bluetooth link ${if (listening) "ready" else "off"}${if (adapter.isNotEmpty()) " ($adapter)" else ""} · paired: $paired · scans found: $found · tries: $tries" +
+        (if (lastError.isNotEmpty()) " · $lastError" else "") + (if (lastDial.isNotEmpty()) "\nLast try: $lastDial" else "") +
+        (if (!listening && lastError.isEmpty()) "\nStarting..." else "") +
+        (if (listening && paired == 0 && found == 0) "\nTip: pair this PC with the phone once in Windows Bluetooth settings. Paired devices are tried first and need no scan." else "")
     private fun bg(f: () -> Unit) = Thread { try { f() } catch (_: Throwable) {} }.apply { isDaemon = true }.start()
 
     /** Call after Lan.start(). Safe to call more than once. */
@@ -42,11 +52,16 @@ object Bt {
         while (true) {
             try {
                 val local = LocalDevice.getLocalDevice()
-                try { local.setDiscoverable(DiscoveryAgent.GIAC) } catch (_: Exception) {}
+                adapter = "${local.friendlyName ?: "adapter"} ${local.bluetoothAddress ?: ""}".trim()
+                try { local.setDiscoverable(DiscoveryAgent.GIAC) } catch (e: Exception) { NLog.add("Bluetooth: could not make this PC visible (${e.message}); pair it from the phone's Bluetooth settings instead") }
                 val n = Connector.open("btspp://localhost:$SERVICE;name=Network;authenticate=false;encrypt=false") as StreamConnectionNotifier
                 listening = true; lastError = ""; NLog.add("Bluetooth link: listening")
                 try { while (true) { val c = n.acceptAndOpen(); bg { link(c) } } } finally { listening = false; try { n.close() } catch (_: Exception) {} }
-            } catch (e: Throwable) { lastError = (e.message ?: e.javaClass.simpleName).take(80); listening = false; Thread.sleep(30_000) }
+            } catch (e: Throwable) {
+                val m = (e.message ?: e.javaClass.simpleName).take(120)
+                if (m != lastError) NLog.add("Bluetooth link: not available: $m (${e.javaClass.simpleName}). Needs a Bluetooth adapter that is turned on.")
+                lastError = m; listening = false; Thread.sleep(30_000)
+            }
         }
     }
 
@@ -66,14 +81,17 @@ object Bt {
                 val local = LocalDevice.getLocalDevice(); val agent = local.discoveryAgent
                 val cands = LinkedHashMap<String, RemoteDevice>()
                 for (kind in intArrayOf(DiscoveryAgent.PREKNOWN, DiscoveryAgent.CACHED)) agent.retrieveDevices(kind)?.forEach { cands[it.bluetoothAddress] = it }
+                paired = cands.size
                 inquiry(agent).forEach { if (cands.put(it.bluetoothAddress, it) == null) found++ }
                 val now = System.currentTimeMillis()
+                NLog.add("Bluetooth: $paired paired/known, ${cands.size - paired} new in scan, trying ${cands.keys.count { it !in active && now >= (nextTry[it] ?: 0L) }}")
                 for ((a, d) in cands) {
                     if (a in active || now < (nextTry[a] ?: 0L)) continue
                     dial(agent, a, d)
                 }
-            } catch (e: Throwable) { lastError = (e.message ?: e.javaClass.simpleName).take(80) }
-            Thread.sleep(if (Lan.linkCount() == 0) 25_000 else 90_000)
+            } catch (e: Throwable) { lastError = (e.message ?: e.javaClass.simpleName).take(120); NLog.add("Bluetooth scan failed: $lastError") }
+            val ms = if (Lan.linkCount() == 0) 25_000L else 90_000L
+            try { synchronized(wake) { wake.wait(ms) } } catch (_: InterruptedException) {}
         }
     }
 
@@ -104,13 +122,17 @@ object Bt {
             }
             agent.searchServices(null, arrayOf(UUID(SERVICE, false)), d, l)
             synchronized(lock) { val end = System.currentTimeMillis() + 20_000; while (!done && System.currentTimeMillis() < end) lock.wait(1000) }
-            val url = urls.firstOrNull() ?: throw java.io.IOException("Network not running there")
+            val url = urls.firstOrNull() ?: throw java.io.IOException("Network not found there (is the app open and Bluetooth on?)")
             val c = Connector.open(url) as StreamConnection
+            lastDial = "connected to $addr"
             NLog.add("Bluetooth link: connected to $addr")
             bg { link(c) }
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             val n = (fails[addr] ?: 0) + 1; fails[addr] = n
-            nextTry[addr] = System.currentTimeMillis() + minOf(10 * 60_000L, 30_000L * n)
+            val who = try { d.getFriendlyName(false) } catch (_: Throwable) { null } ?: addr
+            lastDial = "$who failed: ${e.message ?: e.javaClass.simpleName}"
+            if (n <= 2 || n % 5 == 0) NLog.add("Bluetooth: could not connect to $who (try $n): ${e.message ?: e.javaClass.simpleName}")
+            nextTry[addr] = System.currentTimeMillis() + minOf(2 * 60_000L, 20_000L * n)
         }
     }
 }
