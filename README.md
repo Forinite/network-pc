@@ -34,3 +34,8 @@ This PC can start MP3, WAV and OGG files (and plays whatever a phone starts). St
 Group screen → **Settings**: accept incoming files automatically (off by default, otherwise each file shows Accept / Decline in the Files tab),
 share the group's chat history (members accept it from the group chat), and leave the group.
 Me tab → **Connection log** shows what the connection layer is doing.
+
+## Bluetooth
+
+The PC talks to phones over classic Bluetooth (RFCOMM) when there is no shared Wi-Fi. Pair the PC and the phone once in the system Bluetooth settings: paired devices are tried first and need no scanning.
+The connection log (Me > Connection) lists every Bluetooth device the PC has heard nearby (phones, headphones, watches, ...), whether or not it runs Network, plus the reason for any failed connection attempt.

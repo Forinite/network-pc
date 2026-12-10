@@ -62,7 +62,7 @@ fun main() {
         val tray = rememberTrayState()
         LaunchedEffect(Unit) { Core.notifier = { t, m -> tray.sendNotification(Notification(t, m)) } }
         Tray(state = tray, icon = painterResource("logo.png"), tooltip = "Network", onAction = { visible = true },
-            menu = { Item("Open Network", onClick = { visible = true }); Item("Quit", onClick = ::exitApplication) })
+            menu = { Item("Open Network", onClick = { visible = true }); Item("Quit", onClick = { Core.flush(true); exitApplication() }) })
         Window(onCloseRequest = { visible = false }, visible = visible, title = "Network", icon = painterResource("logo.png"),
             state = rememberWindowState(size = DpSize(1100.dp, 740.dp))) {
             NetTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { App() } }
@@ -798,7 +798,7 @@ private val palette = listOf(0xFF2563EB, 0xFF0E9F94, 0xFF7C3AED, 0xFFD97706, 0xF
     val clip = LocalClipboardManager.current
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
-    val txt = remember(tick) { "" + Lan.diag() + "\n" + Bt.diag() + "\nReachable through the mesh: ${Mesh.reachable().size}\n\n" + NLog.text() }
+    val txt = remember(tick) { "" + Lan.diag() + "\n" + Bt.diag() + "\n" + Bt.nearbyText() + "\nReachable through the mesh: ${Mesh.reachable().size}\n\n" + NLog.text() }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Connection log") },
         confirmButton = { TextButton(onDismiss) { Text("Close") } }, dismissButton = { TextButton({ clip.setText(AnnotatedString(txt)) }) { Text("Copy") } },
         text = { Box(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) { Text(txt, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace) } })

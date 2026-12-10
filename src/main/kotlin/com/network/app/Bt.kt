@@ -24,6 +24,31 @@ object Bt {
     private val nextTry = ConcurrentHashMap<String, Long>()
     private val fails = ConcurrentHashMap<String, Int>()
 
+    /** Everything this PC's Bluetooth has heard (phones, headphones, watches...), whether or not it runs Network. */
+    class Sight(val addr: String, var name: String, val kind: String, var last: Long)
+    private val sights = ConcurrentHashMap<String, Sight>()
+    private fun kindOf(major: Int?): String = when (major) {
+        0x200 -> "phone"; 0x100 -> "computer"; 0x400 -> "audio"; 0x500 -> "input device"; 0x700 -> "wearable"; 0x900 -> "health"; 0x600 -> "printer/camera"; 0x300 -> "network"
+        null -> "unknown"; else -> "other"
+    }
+    private fun sighted(d: RemoteDevice, c: DeviceClass?) {
+        val a = d.bluetoothAddress; val now = System.currentTimeMillis()
+        val old = sights[a]
+        if (old != null) { old.last = now; return }
+        val name = try { d.getFriendlyName(false) } catch (_: Throwable) { null } ?: ""
+        val sg = Sight(a, name, kindOf(c?.majorDeviceClass), now); sights[a] = sg; found = sights.size
+        NLog.add("Bluetooth saw: ${if (name.isNotEmpty()) name else "(no name)"} [$a] ${sg.kind}")
+    }
+    fun nearbyText(): String {
+        val now = System.currentTimeMillis()
+        val l = sights.values.filter { now - it.last < 10 * 60_000 }.sortedByDescending { it.last }
+        if (l.isEmpty()) return "Bluetooth nearby: nothing heard yet (scan runs every ~25 s; devices must be visible)"
+        val sb = StringBuilder("Bluetooth nearby: ${l.size} device${if (l.size == 1) "" else "s"} heard in the last 10 min")
+        l.take(12).forEach { sb.append("\n  • ").append(if (it.name.isNotEmpty()) it.name else "(no name)").append(" [").append(it.addr).append("] ").append(it.kind).append(", ").append((now - it.last) / 1000).append(" s ago") }
+        if (l.size > 12) sb.append("\n  … and ${l.size - 12} more")
+        return sb.toString()
+    }
+
     @Volatile var paired = 0
     @Volatile var lastDial = ""
     @Volatile var adapter = ""
@@ -56,7 +81,7 @@ object Bt {
                 try { local.setDiscoverable(DiscoveryAgent.GIAC) } catch (e: Exception) { NLog.add("Bluetooth: could not make this PC visible (${e.message}); pair it from the phone's Bluetooth settings instead") }
                 val n = Connector.open("btspp://localhost:$SERVICE;name=Network;authenticate=false;encrypt=false") as StreamConnectionNotifier
                 listening = true; lastError = ""; NLog.add("Bluetooth link: listening")
-                try { while (true) { val c = n.acceptAndOpen(); bg { link(c) } } } finally { listening = false; try { n.close() } catch (_: Exception) {} }
+                try { while (true) { val c = n.acceptAndOpen(); bg { link(c, true) } } } finally { listening = false; try { n.close() } catch (_: Exception) {} }
             } catch (e: Throwable) {
                 val m = (e.message ?: e.javaClass.simpleName).take(120)
                 if (m != lastError) NLog.add("Bluetooth link: not available: $m (${e.javaClass.simpleName}). Needs a Bluetooth adapter that is turned on.")
@@ -65,12 +90,12 @@ object Bt {
         }
     }
 
-    private fun link(c: StreamConnection) {
+    private fun link(c: StreamConnection, incoming: Boolean) {
         val addr = try { RemoteDevice.getRemoteDevice(c).bluetoothAddress } catch (_: Throwable) { "?" }
         if (!active.add(addr)) { try { c.close() } catch (_: Exception) {}; return }
         try {
             fails.remove(addr)
-            Lan.attach(c.openInputStream(), c.openOutputStream(), addr, "Bluetooth") { try { c.close() } catch (_: Exception) {} }
+            Lan.attach(c.openInputStream(), c.openOutputStream(), addr, "Bluetooth", close = { try { c.close() } catch (_: Exception) {} }, outgoing = !incoming)
         } finally { active.remove(addr); nextTry[addr] = System.currentTimeMillis() + 20_000; try { c.close() } catch (_: Exception) {} }
     }
 
@@ -82,7 +107,7 @@ object Bt {
                 val cands = LinkedHashMap<String, RemoteDevice>()
                 for (kind in intArrayOf(DiscoveryAgent.PREKNOWN, DiscoveryAgent.CACHED)) agent.retrieveDevices(kind)?.forEach { cands[it.bluetoothAddress] = it }
                 paired = cands.size
-                inquiry(agent).forEach { if (cands.put(it.bluetoothAddress, it) == null) found++ }
+                inquiry(agent).forEach { cands.put(it.bluetoothAddress, it) }
                 val now = System.currentTimeMillis()
                 NLog.add("Bluetooth: $paired paired/known, ${cands.size - paired} new in scan, trying ${cands.keys.count { it !in active && now >= (nextTry[it] ?: 0L) }}")
                 for ((a, d) in cands) {
@@ -99,7 +124,7 @@ object Bt {
     private fun inquiry(agent: DiscoveryAgent): List<RemoteDevice> {
         val out = ArrayList<RemoteDevice>(); val lock = Object(); var done = false
         val l = object : DiscoveryListener {
-            override fun deviceDiscovered(d: RemoteDevice, c: DeviceClass?) { if (plausible(c)) synchronized(out) { out.add(d) } }
+            override fun deviceDiscovered(d: RemoteDevice, c: DeviceClass?) { try { sighted(d, c) } catch (_: Throwable) {}; if (plausible(c)) synchronized(out) { out.add(d) } }
             override fun inquiryCompleted(t: Int) { synchronized(lock) { done = true; lock.notifyAll() } }
             override fun servicesDiscovered(t: Int, r: Array<out ServiceRecord>?) {}
             override fun serviceSearchCompleted(t: Int, r: Int) {}
@@ -126,7 +151,7 @@ object Bt {
             val c = Connector.open(url) as StreamConnection
             lastDial = "connected to $addr"
             NLog.add("Bluetooth link: connected to $addr")
-            bg { link(c) }
+            bg { link(c, false) }
         } catch (e: Throwable) {
             val n = (fails[addr] ?: 0) + 1; fails[addr] = n
             val who = try { d.getFriendlyName(false) } catch (_: Throwable) { null } ?: addr
